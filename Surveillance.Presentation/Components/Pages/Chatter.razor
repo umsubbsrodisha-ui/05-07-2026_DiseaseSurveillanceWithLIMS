@@ -1,0 +1,498 @@
+@page "/chatter"
+@attribute [Authorize]
+@implements IAsyncDisposable
+
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.SignalR.Client
+@using Surveillance.Application.DTOs
+@using Surveillance.Application.Interfaces.Services
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IChatService ChatService
+@inject NavigationManager Navigation
+
+<PageTitle>Chatter</PageTitle>
+
+<div class="chatter-page">
+    <div class="chatter-shell">
+        <aside class="chatter-sidebar">
+            <div class="chatter-toolbar">
+                <div>
+                    <h1>Chatter</h1>
+                    <span>@conversations.Count chats</span>
+                </div>
+                <button class="btn-view" @onclick="ToggleGroupComposer">
+                    Group
+                </button>
+            </div>
+
+            <div class="chatter-start">
+                <select class="form-control" @bind="selectedUserId">
+                    <option value="">Start direct chat</option>
+                    @foreach (var user in users)
+                    {
+                        <option value="@user.UserId">@DisplayUser(user)</option>
+                    }
+                </select>
+                <button class="btn-view" disabled="@string.IsNullOrWhiteSpace(selectedUserId)" @onclick="StartDirectChat">
+                    Start
+                </button>
+            </div>
+
+            @if (showGroupComposer)
+            {
+                <div class="group-composer">
+                    <input class="form-control" placeholder="Group name" @bind="groupTitle" />
+                    <div class="group-user-list">
+                        @foreach (var user in users)
+                        {
+                            <label class="group-user">
+                                <input type="checkbox"
+                                       checked="@selectedGroupUserIds.Contains(user.UserId)"
+                                       @onchange="args => ToggleGroupUser(user.UserId, args)" />
+                                <span>@DisplayUser(user)</span>
+                            </label>
+                        }
+                    </div>
+                    <button class="btn-view w-100" @onclick="CreateGroup">
+                        Create group
+                    </button>
+                </div>
+            }
+
+            <div class="conversation-list">
+                @if (isLoading)
+                {
+                    <div class="chatter-empty">Loading chats...</div>
+                }
+                else if (!conversations.Any())
+                {
+                    <div class="chatter-empty">No chats yet</div>
+                }
+                else
+                {
+                    @foreach (var chat in conversations)
+                    {
+                        <button class="conversation-item @(activeConversation?.Id == chat.Id ? "active" : "")"
+                                @onclick="() => SelectConversation(chat)">
+                            <span class="conversation-title">@chat.Title</span>
+                            <span class="conversation-meta">
+                                @(chat.IsGroup ? $"{chat.ParticipantCount} members" : "Direct")
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(chat.LastMessagePreview))
+                            {
+                                <span class="conversation-preview">@chat.LastMessagePreview</span>
+                            }
+                        </button>
+                    }
+                }
+            </div>
+        </aside>
+
+        <section class="chat-panel">
+            @if (activeConversation == null)
+            {
+                <div class="chat-placeholder">
+                    <h2>Select a chat</h2>
+                </div>
+            }
+            else
+            {
+                <header class="chat-header">
+                    <div>
+                        <h2>@activeConversation.Title</h2>
+                        <span>@(activeConversation.IsGroup ? "Group chat" : "Direct chat")</span>
+                    </div>
+                    <button class="btn-view" @onclick="ReloadActiveConversation">
+                        Refresh
+                    </button>
+                </header>
+
+                <div class="message-list">
+                    @if (!messages.Any())
+                    {
+                        <div class="chatter-empty">No messages</div>
+                    }
+                    else
+                    {
+                        @foreach (var message in messages)
+                        {
+                            <article class="message-bubble @(message.IsMine ? "mine" : "theirs")">
+                                <div class="message-sender">@message.SenderName</div>
+                                @if (!string.IsNullOrWhiteSpace(message.MessageText))
+                                {
+                                    <div>@message.MessageText</div>
+                                }
+                                @if (message.HasAttachment)
+                                {
+                                    <a class="message-attachment"
+                                       href="@message.AttachmentUrl"
+                                       target="_blank"
+                                       download="@message.AttachmentFileName">
+                                        <span class="attachment-name">@message.AttachmentFileName</span>
+                                        <span class="attachment-meta">@FormatFileSize(message.AttachmentSizeBytes)</span>
+                                    </a>
+                                }
+                                <time>@message.SentAt.ToLocalTime().ToString("dd MMM, hh:mm tt")</time>
+                            </article>
+                        }
+                    }
+                </div>
+
+                <div class="message-composer">
+                    <textarea class="form-control"
+                              rows="2"
+                              placeholder="Type a message"
+                              @bind="messageText"
+                              @bind:event="oninput"></textarea>
+                    <div class="attachment-picker">
+                        <InputFile @key="fileInputKey" OnChange="HandleFileSelected" />
+                        @if (selectedAttachment != null)
+                        {
+                            <div class="selected-attachment">
+                                <span>@selectedAttachment.Name</span>
+                                <small>@FormatFileSize(selectedAttachment.Size)</small>
+                                <button type="button" class="attachment-remove" @onclick="ClearSelectedAttachment">
+                                    Remove
+                                </button>
+                            </div>
+                        }
+                    </div>
+                    <button class="btn-view"
+                            disabled="@(!CanSend)"
+                            @onclick="SendMessage">
+                        @(isSending ? "Sending..." : "Send")
+                    </button>
+                </div>
+            }
+        </section>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(statusMessage))
+    {
+        <div class="custom-alert-overlay">
+            <div class="custom-alert-box @(statusIsSuccess ? "success" : "error")">
+                <div class="alert-text">@statusMessage</div>
+                <button class="alert-close" @onclick="ClearStatus">OK</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private const long MaxAttachmentSize = 50 * 1024 * 1024;
+
+    private readonly HashSet<string> selectedGroupUserIds = new();
+
+    private HubConnection? chatHubConnection;
+    private IBrowserFile? selectedAttachment;
+    private List<ChatUserDto> users = new();
+    private List<ChatConversationDto> conversations = new();
+    private List<ChatMessageDto> messages = new();
+    private ChatConversationDto? activeConversation;
+
+    private string currentUserId = string.Empty;
+    private string selectedUserId = string.Empty;
+    private string groupTitle = string.Empty;
+    private string messageText = string.Empty;
+    private string? statusMessage;
+    private Guid fileInputKey = Guid.NewGuid();
+
+    private bool statusIsSuccess;
+    private bool isLoading = true;
+    private bool isSending;
+    private bool showGroupComposer;
+
+    private bool CanSend =>
+        activeConversation != null &&
+        !isSending &&
+        (!string.IsNullOrWhiteSpace(messageText) || selectedAttachment != null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        currentUserId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(currentUserId))
+        {
+            SetStatus("Unable to identify the signed-in user.", false);
+            isLoading = false;
+            return;
+        }
+
+        users = await ChatService.GetAvailableUsersAsync(currentUserId);
+        await LoadConversations();
+        await StartChatHubAsync();
+
+        isLoading = false;
+    }
+
+    private async Task StartChatHubAsync()
+    {
+        chatHubConnection = new HubConnectionBuilder()
+            .WithUrl(Navigation.ToAbsoluteUri("/chatHub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        chatHubConnection.On<ChatMessageDto>("ReceiveMessage", OnMessageReceived);
+        chatHubConnection.On<Guid>("ConversationUpdated", OnConversationUpdated);
+
+        chatHubConnection.Reconnected += async _ =>
+        {
+            await JoinKnownConversationsAsync();
+        };
+
+        await chatHubConnection.StartAsync();
+        await chatHubConnection.SendAsync("JoinUser", currentUserId);
+        await JoinKnownConversationsAsync();
+    }
+
+    private async Task JoinKnownConversationsAsync()
+    {
+        if (chatHubConnection?.State != HubConnectionState.Connected)
+        {
+            return;
+        }
+
+        foreach (var conversation in conversations)
+        {
+            await chatHubConnection.SendAsync("JoinConversation", currentUserId, conversation.Id);
+        }
+    }
+
+    private async Task JoinActiveConversationAsync()
+    {
+        if (chatHubConnection?.State == HubConnectionState.Connected && activeConversation != null)
+        {
+            await chatHubConnection.SendAsync("JoinConversation", currentUserId, activeConversation.Id);
+        }
+    }
+
+    private async Task OnConversationUpdated(Guid conversationId)
+    {
+        await LoadConversations();
+        await JoinKnownConversationsAsync();
+
+        if (activeConversation?.Id == conversationId)
+        {
+            messages = await ChatService.GetMessagesAsync(currentUserId, conversationId);
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OnMessageReceived(ChatMessageDto incoming)
+    {
+        incoming.IsMine = incoming.SenderUserId == currentUserId;
+
+        if (activeConversation?.Id == incoming.ChatConversationId &&
+            messages.All(x => x.Id != incoming.Id))
+        {
+            messages.Add(incoming);
+        }
+
+        await LoadConversations();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadConversations()
+    {
+        conversations = await ChatService.GetUserConversationsAsync(currentUserId);
+    }
+
+    private async Task SelectConversation(ChatConversationDto conversation)
+    {
+        activeConversation = conversation;
+        messages = await ChatService.GetMessagesAsync(currentUserId, conversation.Id);
+        await JoinActiveConversationAsync();
+
+    }
+
+    private async Task ReloadActiveConversation()
+    {
+        if (activeConversation == null)
+        {
+            return;
+        }
+
+        await SelectConversation(activeConversation);
+        await LoadConversations();
+    }
+
+    private async Task StartDirectChat()
+    {
+        try
+        {
+            var conversation = await ChatService.CreateDirectConversationAsync(
+                currentUserId,
+                selectedUserId);
+
+            selectedUserId = string.Empty;
+            await LoadConversations();
+            await SelectConversation(conversation);
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, false);
+        }
+    }
+
+    private async Task CreateGroup()
+    {
+        try
+        {
+            var conversation = await ChatService.CreateGroupConversationAsync(
+                currentUserId,
+                groupTitle,
+                selectedGroupUserIds.ToList());
+
+            groupTitle = string.Empty;
+            selectedGroupUserIds.Clear();
+            showGroupComposer = false;
+
+            await LoadConversations();
+            await SelectConversation(conversation);
+            SetStatus("Group created.", true);
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, false);
+        }
+    }
+
+    private async Task SendMessage()
+    {
+        if (activeConversation == null || isSending)
+        {
+            return;
+        }
+
+        var text = messageText.Trim();
+        var attachment = selectedAttachment;
+        messageText = string.Empty;
+        selectedAttachment = null;
+        ResetFileInput();
+        isSending = true;
+
+        try
+        {
+            await using var attachmentStream = attachment?.OpenReadStream(MaxAttachmentSize);
+            var savedMessage = await ChatService.SaveMessageAsync(
+                currentUserId,
+                activeConversation.Id,
+                text,
+                attachmentStream,
+                attachment?.Name,
+                attachment?.ContentType,
+                attachment?.Size);
+
+            if (messages.All(x => x.Id != savedMessage.Id))
+            {
+                savedMessage.IsMine = true;
+                messages.Add(savedMessage);
+            }
+
+            await LoadConversations();
+        }
+        catch (Exception ex)
+        {
+            messageText = text;
+            selectedAttachment = attachment;
+            SetStatus(ex.Message, false);
+        }
+        finally
+        {
+            isSending = false;
+        }
+    }
+
+    private void HandleFileSelected(InputFileChangeEventArgs args)
+    {
+        var file = args.File;
+
+        if (file.Size > MaxAttachmentSize)
+        {
+            ClearSelectedAttachment();
+            SetStatus($"File size must be {FormatFileSize(MaxAttachmentSize)} or less.", false);
+            return;
+        }
+
+        selectedAttachment = file;
+    }
+
+    private void ClearSelectedAttachment()
+    {
+        selectedAttachment = null;
+        ResetFileInput();
+    }
+
+    private void ResetFileInput()
+    {
+        fileInputKey = Guid.NewGuid();
+    }
+
+    private void ToggleGroupComposer()
+    {
+        showGroupComposer = !showGroupComposer;
+    }
+
+    private void ToggleGroupUser(string userId, ChangeEventArgs args)
+    {
+        if (args.Value is bool isSelected && isSelected)
+        {
+            selectedGroupUserIds.Add(userId);
+        }
+        else
+        {
+            selectedGroupUserIds.Remove(userId);
+        }
+    }
+
+    private static string DisplayUser(ChatUserDto user)
+    {
+        var name = string.IsNullOrWhiteSpace(user.UserName) ? user.Email : user.UserName;
+        return user.FacilityId.HasValue ? $"{name} - Facility {user.FacilityId}" : name;
+    }
+
+    private static string FormatFileSize(long? sizeBytes)
+    {
+        if (!sizeBytes.HasValue)
+        {
+            return string.Empty;
+        }
+
+        string[] units = ["B", "KB", "MB", "GB"];
+        var size = (double)sizeBytes.Value;
+        var unitIndex = 0;
+
+        while (size >= 1024 && unitIndex < units.Length - 1)
+        {
+            size /= 1024;
+            unitIndex++;
+        }
+
+        return $"{size:0.#} {units[unitIndex]}";
+    }
+
+    private void SetStatus(string message, bool success)
+    {
+        statusMessage = message;
+        statusIsSuccess = success;
+    }
+
+    private void ClearStatus()
+    {
+        statusMessage = null;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (chatHubConnection != null)
+        {
+            await chatHubConnection.DisposeAsync();
+        }
+    }
+}

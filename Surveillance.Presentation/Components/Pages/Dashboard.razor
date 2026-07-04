@@ -1,0 +1,496 @@
+﻿@page "/dashboard"
+@attribute [Authorize]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.SignalR.Client
+@using Microsoft.JSInterop
+@using MediatR
+@using Surveillance.Application.DTOs
+@using Surveillance.Application.Features.Dashboard.Queries
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IMediator Mediator
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@implements IAsyncDisposable
+
+<div class="container-fluid dashboard-container">
+
+    <h4 class="mb-4 fw-bold">🧬 Surveillance Dashboard</h4>
+
+    <!-- SUMMARY -->
+    <div class="row g-3 mb-4">
+        <div class="col-sm-12 col-md-6 col-xl-3">
+            <div class="glass-card gradient-blue text-white">
+                <h6>Total Cases (14 days)</h6>
+                <h1>@totalPatients</h1>
+            </div>
+        </div>
+
+        <div class="col-sm-12 col-md-6 col-xl-3">
+            <div class="glass-card gradient-red text-white">
+                <h6>Confirmed Outbreaks</h6>
+                <h1>@confirmedOutbreaks.Count</h1>
+            </div>
+        </div>
+
+        <div class="col-sm-12 col-md-6 col-xl-3">
+            <div class="glass-card gradient-orange text-white">
+                <h6>Probable Outbreaks</h6>
+                <h1>@probableOutbreaks.Count</h1>
+            </div>
+        </div>
+
+        <div class="col-sm-12 col-md-6 col-xl-3">
+            <div class="glass-card gradient-orange text-white">
+                <h6>Suspected Clusters</h6>
+                <h1>@suspectedClusters.Count</h1>
+            </div>
+        </div>
+    </div>
+
+    <!-- TREND -->
+    <div class="glass-card mb-4">
+        <h5>📈 Case Trend (Last 14 Days)</h5>
+        <div style="height:440px;">
+            <canvas id="trendChart"></canvas>
+        </div>
+    </div>
+
+    <!-- PIE -->
+    <div class="glass-card mb-4 mt-5">
+        <h5>🦠 Disease Distribution</h5>
+        <div style="height:450px;">
+            <canvas id="diseasePieChart"></canvas>
+        </div>
+    </div>
+
+    <!-- BAR -->
+    <div class="glass-card mb-4 mt-5">
+        <h5>🏥 Facility Case Load</h5>
+        <div style="height:500px;">
+            <canvas id="facilityBarChart"></canvas>
+        </div>
+    </div>
+
+    <!-- CONFIRMED OUTBREAKS -->
+    <div class="glass-card mb-4">
+        <h5 class="text-danger">🚨 Confirmed Outbreaks</h5>
+
+        @if (confirmedOutbreaks.Count == 0)
+        {
+            <p>No outbreaks detected</p>
+        }
+        else
+        {
+            @foreach (var o in confirmedOutbreaks)
+            {
+                var key = BuildAlertKey(o);
+
+                <div class="mini-card red @(newConfirmedKeys.Contains(key) ? "flash-alert" : "")">
+                    <strong>@o.DiseaseName</strong>
+
+                    <div class="small mt-2">
+                        <div><b>📍 Area:</b> @o.Locality</div>
+                        <div><b>🗺️ Ward:</b> @o.Ward</div>
+
+                        <div class="mt-1">
+                            <b>🏥 Reporting Facilities:</b>
+
+                            @if (o.ReportingFacilities.Any())
+                            {
+                                <ul class="mb-1 ps-3">
+                                    @foreach (var facility in o.ReportingFacilities)
+                                    {
+                                        <li>@facility</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+
+                        <div class="mt-2"><b>👥 Cases:</b> @o.Count</div>
+                        <div><b>✅ Confirmed Positive:</b> @o.ConfirmedPositiveCount</div>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    <!-- PROBABLE OUTBREAKS -->
+    <div class="glass-card mb-4">
+        <h5 class="text-warning">🟠 Probable Outbreaks</h5>
+
+        @if (probableOutbreaks.Count == 0)
+        {
+            <p>No probable outbreaks detected</p>
+        }
+        else
+        {
+            @foreach (var p in probableOutbreaks)
+            {
+                var key = BuildAlertKey(p);
+
+                <div class="mini-card orange @(newProbableKeys.Contains(key) ? "flash-alert" : "")">
+                    <strong>@p.DiseaseName</strong>
+
+                    <div class="small mt-2">
+                        <div><b>📍 Area:</b> @p.Locality</div>
+                        <div><b>🗺️ Ward:</b> @p.Ward</div>
+
+                        <div class="mt-1">
+                            <b>🏥 Reporting Facilities:</b>
+
+                            @if (p.ReportingFacilities.Any())
+                            {
+                                <ul class="mb-1 ps-3">
+                                    @foreach (var facility in p.ReportingFacilities)
+                                    {
+                                        <li>@facility</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+
+                        <div class="mt-2"><b>👥 Cases:</b> @p.Count</div>
+                        <div><b>✅ Confirmed Positive:</b> @p.ConfirmedPositiveCount</div>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    <!-- SUSPECTED CLUSTERS -->
+    <div class="glass-card mb-4">
+        <h5 class="text-warning">🟡 Suspected Clusters</h5>
+
+        @if (suspectedClusters.Count == 0)
+        {
+            <p>No clusters</p>
+        }
+        else
+        {
+            @foreach (var s in suspectedClusters)
+            {
+                var key = BuildAlertKey(s);
+
+                <div class="mini-card orange @(newSuspectedKeys.Contains(key) ? "flash-alert" : "")">
+                    <strong>@s.DiseaseName</strong>
+
+                    <div class="small mt-2">
+                        <div><b>📍 Area:</b> @s.Locality</div>
+                        <div><b>🗺️ Ward:</b> @s.Ward</div>
+
+                        <div class="mt-1">
+                            <b>🏥 Reporting Facilities:</b>
+
+                            @if (s.ReportingFacilities.Any())
+                            {
+                                <ul class="mb-1 ps-3">
+                                    @foreach (var facility in s.ReportingFacilities)
+                                    {
+                                        <li>@facility</li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+
+                        <div class="mt-2"><b>👥 Cases:</b> @s.Count</div>
+                        <div><b>✅ Confirmed Positive:</b> @s.ConfirmedPositiveCount</div>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    <!-- FACILITY CARDS -->
+    <div class="row g-3">
+        @foreach (var f in facilityStats
+                    .OrderByDescending(f => facilityDiseaseData
+                        .FirstOrDefault(d => d.FacilityId == f.Id)?
+                        .Diseases.Any(d => d.AlertLevel == "ConfirmedOutbreak") == true)
+                    .ThenByDescending(f => facilityDiseaseData
+                        .FirstOrDefault(d => d.FacilityId == f.Id)?
+                        .Diseases.Any(d => d.AlertLevel == "ProbableOutbreak") == true)
+                    .ThenByDescending(f => f.TotalCases))
+        {
+            var diseaseData = facilityDiseaseData.FirstOrDefault(d => d.FacilityId == f.Id);
+
+            bool hasConfirmedOutbreak =
+                diseaseData?.Diseases.Any(d => d.AlertLevel == "ConfirmedOutbreak") == true;
+
+            bool hasProbableOutbreak =
+                diseaseData?.Diseases.Any(d => d.AlertLevel == "ProbableOutbreak") == true;
+
+            bool hasAnyAlert = hasConfirmedOutbreak || hasProbableOutbreak;
+
+            var alertDisease = diseaseData?.Diseases
+                .FirstOrDefault(d => d.AlertLevel == "ConfirmedOutbreak" ||
+                                     d.AlertLevel == "ProbableOutbreak");
+
+            <div class="col-md-3">
+                <div class="@(hasConfirmedOutbreak ? "outbreak-card" : hasProbableOutbreak ? "probable-card" : "glass-card")"
+                     style="cursor:pointer; position:relative;"
+                     @onclick="() => GoToFacility(f.Id)">
+
+                    @if (hasConfirmedOutbreak)
+                    {
+                        <div class="outbreak-badge confirmed-badge">
+                            🚨 CONFIRMED OUTBREAK
+                        </div>
+                    }
+                    else if (hasProbableOutbreak)
+                    {
+                        <div class="outbreak-badge probable-badge">
+                            🟠 PROBABLE OUTBREAK
+                        </div>
+                    }
+
+                    <div class="d-flex align-items-center pt-4">
+                        <div style="flex:1;">
+                            <h6 class="mb-1">@f.Name</h6>
+
+                            @if (alertDisease != null)
+                            {
+                                <small class="fw-bold text-warning d-block mb-1">
+                                    @alertDisease.DiseaseName
+                                </small>
+                            }
+
+                            <h2 class="mb-0 fw-bold">@f.TotalCases</h2>
+                        </div>
+
+                        @if (diseaseData != null && diseaseData.Diseases.Any())
+                        {
+                            <div style="width:72px; height:72px; margin-top:@(hasAnyAlert ? "12px" : "0px");">
+                                <canvas id="pie-@f.Id" class="mini-pie mini-pie-placeholder"></canvas>
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="width:72px; height:72px; margin-top:@(hasAnyAlert ? "12px" : "0px");"
+                                 class="d-flex align-items-center justify-content-center">
+                                <div class="mini-pie-placeholder"></div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    HubConnection? hubConnection;
+    bool shouldRenderCharts = false;
+
+    int totalPatients;
+    List<OutbreakDto> confirmedOutbreaks = new();
+    List<OutbreakDto> probableOutbreaks = new();
+    List<OutbreakDto> suspectedClusters = new();
+    List<FacilityStatDto> facilityStats = new();
+
+    List<string> trendLabels = new();
+    List<int> confirmedData = new();
+    List<int> suspectedData = new();
+
+    List<string> diseaseLabels = new();
+    List<int> diseaseCounts = new();
+
+    List<string> facilityLabels = new();
+    List<int> facilityData = new();
+
+    HashSet<string> previousConfirmedKeys = new();
+    HashSet<string> previousProbableKeys = new();
+    HashSet<string> previousSuspectedKeys = new();
+
+    HashSet<string> newConfirmedKeys = new();
+    HashSet<string> newProbableKeys = new();
+    HashSet<string> newSuspectedKeys = new();
+
+    bool isFirstLoad = true;
+
+    // Mini facility disease breakdown cards
+    List<FacilityDiseaseBreakdownDto> facilityDiseaseData = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDashboardData();
+    }
+
+    async Task LoadDashboardData()
+    {
+        var query = new GetDashboardSummaryQuery { Days = 14 };
+        var data = await Mediator.Send(query);
+
+        totalPatients = data.TotalPatients;
+        confirmedOutbreaks = data.ConfirmedOutbreaks;
+        probableOutbreaks = data.ProbableOutbreaks;
+        suspectedClusters = data.SuspectedClusters;
+        facilityStats = data.FacilityStats;
+
+        trendLabels = data.TrendData.Select(t => t.Label).ToList();
+        confirmedData = data.TrendData.Select(t => t.ConfirmedCount).ToList();
+        suspectedData = data.TrendData.Select(t => t.SuspectedCount).ToList();
+
+        diseaseLabels = data.DiseaseDistribution.Select(d => d.DiseaseName).ToList();
+        diseaseCounts = data.DiseaseDistribution.Select(d => d.Count).ToList();
+
+        facilityLabels = data.FacilityChart.Select(f => f.FacilityName).ToList();
+        facilityData = data.FacilityChart.Select(f => f.Count).ToList();
+
+        var currentConfirmedKeys = confirmedOutbreaks
+            .Select(BuildAlertKey)
+            .ToHashSet();
+
+        var currentProbableKeys = probableOutbreaks
+            .Select(BuildAlertKey)
+            .ToHashSet();
+
+        var currentSuspectedKeys = suspectedClusters
+            .Select(BuildAlertKey)
+            .ToHashSet();
+
+        newConfirmedKeys = currentConfirmedKeys.Except(previousConfirmedKeys).ToHashSet();
+        newProbableKeys = currentProbableKeys.Except(previousProbableKeys).ToHashSet();
+        newSuspectedKeys = currentSuspectedKeys.Except(previousSuspectedKeys).ToHashSet();
+
+        if (isFirstLoad)
+        {
+            newConfirmedKeys.Clear();
+            newProbableKeys.Clear();
+            newSuspectedKeys.Clear();
+            isFirstLoad = false;
+        }
+
+        previousConfirmedKeys = currentConfirmedKeys;
+        previousProbableKeys = currentProbableKeys;
+        previousSuspectedKeys = currentSuspectedKeys;
+
+        var breakdownQuery = new GetFacilityDiseaseBreakdownQuery { Days = 14 };
+        facilityDiseaseData = await Mediator.Send(breakdownQuery);
+
+        ApplyFacilityAlertLevels();
+    }
+
+    void ApplyFacilityAlertLevels()
+    {
+        var facilityNames = facilityStats.ToDictionary(f => f.Id, f => f.Name);
+
+        foreach (var facility in facilityDiseaseData)
+        {
+            if (!facilityNames.TryGetValue(facility.FacilityId, out var facilityName))
+            {
+                continue;
+            }
+
+            foreach (var disease in facility.Diseases)
+            {
+                if (MatchesOutbreak(confirmedOutbreaks, facilityName, disease.DiseaseName))
+                {
+                    disease.AlertLevel = "ConfirmedOutbreak";
+                }
+                else if (MatchesOutbreak(probableOutbreaks, facilityName, disease.DiseaseName))
+                {
+                    disease.AlertLevel = "ProbableOutbreak";
+                }
+                else
+                {
+                    disease.AlertLevel = "NoAlert";
+                }
+            }
+        }
+    }
+
+    static bool MatchesOutbreak(IEnumerable<OutbreakDto> alerts, string facilityName, string diseaseName)
+    {
+        return alerts.Any(alert =>
+            string.Equals(alert.DiseaseName, diseaseName, StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(alert.FacilityName, facilityName, StringComparison.OrdinalIgnoreCase) ||
+             alert.ReportingFacilities.Any(reportingFacility =>
+                 string.Equals(reportingFacility, facilityName, StringComparison.OrdinalIgnoreCase))));
+    }
+
+    static string BuildAlertKey(OutbreakDto alert)
+    {
+        return $"{alert.DiseaseName}-{alert.Ward}-{alert.Locality}-{alert.FirstCaseDate:yyyyMMdd}";
+    }
+
+    async Task RenderCharts()
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("renderTrendChart", trendLabels, confirmedData, suspectedData);
+            await JSRuntime.InvokeVoidAsync("renderDiseasePieChart", diseaseLabels, diseaseCounts);
+            await JSRuntime.InvokeVoidAsync("renderUPHCBarChart", facilityLabels, facilityData);
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                await Task.Delay(300);
+                await RenderCharts();
+                await RenderMiniPies();
+
+                hubConnection = new HubConnectionBuilder()
+                    .WithUrl(Navigation.ToAbsoluteUri("/notificationHub"))
+                    .WithAutomaticReconnect()
+                    .Build();
+
+                hubConnection.On("DashboardUpdated", async () =>
+                {
+                    await LoadDashboardData();
+                    shouldRenderCharts = true;
+                    await InvokeAsync(StateHasChanged);
+                });
+
+                await hubConnection.StartAsync();
+                await hubConnection.SendAsync("JoinDashboardGroup");
+            }
+
+            if (shouldRenderCharts)
+            {
+                shouldRenderCharts = false;
+                await Task.Delay(100);
+                await RenderCharts();
+                await RenderMiniPies();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+    }
+
+    async ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        if (hubConnection != null)
+        {
+            await hubConnection.DisposeAsync();
+        }
+    }
+
+    void GoToFacility(int id)
+    {
+        Navigation.NavigateTo($"/facility/{id}");
+    }
+
+    async Task RenderMiniPies()
+    {
+        var miniPieData = facilityDiseaseData
+            .Where(d => d.Diseases.Any())
+            .Select(d => new
+            {
+                facilityId = d.FacilityId,
+                labels = d.Diseases.Select(x => x.DiseaseName).ToList(),
+                data = d.Diseases.Select(x => x.Count).ToList()
+            })
+            .ToList();
+
+        await JSRuntime.InvokeVoidAsync("renderFacilityMiniPies", miniPieData);
+    }
+}

@@ -1,0 +1,144 @@
+﻿@page "/not-found"
+@layout MainLayout
+
+<PageTitle>Page Not Found</PageTitle>
+
+<div class="notfound-page">
+
+    <div class="notfound-card shadow-sm">
+
+        <div class="notfound-visual">
+            <div class="notfound-circle">
+                <div class="notfound-number">404</div>
+                <div class="notfound-icon">🔎</div>
+            </div>
+        </div>
+
+        <div class="notfound-content">
+            <div class="notfound-eyebrow">
+                System Notice
+            </div>
+
+            <h1>Page Not Found</h1>
+
+            <p>
+                The page you are looking for does not exist or may have been moved.
+                Please return to the dashboard or use the navigation menu.
+            </p>
+
+            <div class="notfound-actions">
+                <a href="/dashboard" class="btn btn-primary">
+                    Go to Dashboard
+                </a>
+
+                <button class="btn btn-outline-secondary"
+                        onclick="history.back()">
+                    Go Back
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+</div>
+
+
+                <style>
+
+
+                    .notfound-page {
+    min-height: calc(100vh - 130px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+}
+
+.notfound-card {
+    width: 100%;
+    max-width: 950px;
+    background: rgba(255,255,255,0.96);
+    border-radius: 28px;
+    padding: 2.5rem;
+    display: flex;
+    align-items: center;
+    gap: 2.5rem;
+    border: 1px solid rgba(13,110,253,0.10);
+}
+
+.notfound-visual {
+    flex: 0 0 280px;
+    display: flex;
+    justify-content: center;
+}
+
+.notfound-circle {
+    width: 260px;
+    height: 260px;
+    border-radius: 50%;
+    background:
+        radial-gradient(circle at 30% 30%, #ffffff, transparent 35%),
+        linear-gradient(135deg, #e3f2fd, #d1fae5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.notfound-number {
+    font-size: 4.5rem;
+    font-weight: 900;
+    color: #0d6efd;
+    line-height: 1;
+}
+
+.notfound-icon {
+    font-size: 4rem;
+    animation: floatNotFound 3s ease-in-out infinite;
+}
+
+@@keyframes floatNotFound {
+    0% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
+    100% { transform: translateY(0); }
+}
+
+.notfound-eyebrow {
+    color: #198754;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: .5rem;
+}
+
+.notfound-content h1 {
+    font-size: 2.4rem;
+    font-weight: 800;
+    color: #1f2937;
+}
+
+.notfound-content p {
+    color: #6b7280;
+    font-size: 1.08rem;
+    max-width: 520px;
+}
+
+.notfound-actions {
+    display: flex;
+    gap: 1rem;
+    margin-top: 1.5rem;
+}
+
+@@media (max-width: 768px) {
+    .notfound-card {
+        flex-direction: column;
+        text-align: center;
+    }
+
+    .notfound-actions {
+        justify-content: center;
+        flex-wrap: wrap;
+    }
+}
+
+                </style>

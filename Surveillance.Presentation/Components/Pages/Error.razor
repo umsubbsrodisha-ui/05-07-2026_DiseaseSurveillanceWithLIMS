@@ -1,0 +1,185 @@
+﻿@page "/Error"
+@using System.Diagnostics
+@using Microsoft.AspNetCore.Diagnostics
+@using Serilog
+
+<PageTitle>@PageTitleText</PageTitle>
+
+<div class="error-page">
+    <div class="error-card shadow-sm">
+     @*    <div class="error-icon">@Icon</div> *@
+
+
+
+        <div class="error-illustration">
+
+            @if (StatusCode == 404)
+            {
+                <div class="error-number">404</div>
+                <div class="error-art">🔎</div>
+            }
+            else if (StatusCode == 403)
+            {
+                <div class="error-number">403</div>
+                <div class="error-art">🚫</div>
+            }
+            else if (StatusCode == 401)
+            {
+                <div class="error-number">401</div>
+                <div class="error-art">🔐</div>
+            }
+            else if (StatusCode == 500)
+            {
+                <div class="error-number">500</div>
+                <div class="error-art">🛠️</div>
+            }
+            else
+            {
+                <div class="error-number">Oops!</div>
+                <div class="error-art">⚠️</div>
+            }
+
+        </div>
+
+
+
+        <div>
+            <div class="error-eyebrow">System Notice</div>
+            <h1>@Heading</h1>
+            <p class="error-message">@Message</p>
+
+            @if (ShowRequestId)
+            {
+                <div class="request-box">
+                    <span>Reference ID</span>
+                    <code>@RequestId</code>
+                </div>
+            }
+
+            <div class="error-actions">
+                <a href="/" class="btn btn-primary">Go to Dashboard</a>
+                <button class="btn btn-outline-secondary" onclick="history.back()">Go Back</button>
+            </div>
+
+            @if (IsDevelopment && !string.IsNullOrWhiteSpace(ExceptionMessage))
+            {
+                <div class="dev-error mt-4">
+                    <strong>Development Details</strong>
+                    <pre>@ExceptionMessage</pre>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+    private int? StatusCode { get; set; }
+    private string? ExceptionMessage { get; set; }
+
+    private bool ShowRequestId => !string.IsNullOrWhiteSpace(RequestId);
+
+    private bool IsDevelopment =>
+        Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development";
+
+    private string PageTitleText =>
+        StatusCode.HasValue ? $"Error {StatusCode}" : "Application Error";
+
+    private string Icon => StatusCode switch
+    {
+        400 => "⚠️",
+        401 => "🔐",
+        403 => "🚫",
+        404 => "🔎",
+        500 => "🛠️",
+        _ => "⚠️"
+    };
+
+    private string Heading => StatusCode switch
+    {
+        400 => "Bad Request",
+        401 => "Authentication Required",
+        403 => "Access Denied",
+        404 => "Page Not Found",
+        500 => "Something Went Wrong",
+        _ => "Unexpected Error"
+    };
+
+    private string Message => StatusCode switch
+    {
+        400 => "The request could not be processed. Please check the submitted information and try again.",
+        401 => "Please sign in to continue.",
+        403 => "You do not have permission to access this resource.",
+        404 => "The page or resource you requested could not be found.",
+        500 => "An unexpected error occurred while processing your request. Please contact the system administrator with the Reference ID.",
+        _ => "The system could not complete your request. Please try again later."
+    };
+
+    protected override void OnInitialized()
+    {
+        RequestId =
+            Activity.Current?.Id ??
+            HttpContext?.TraceIdentifier;
+
+        var statusCodeFeature =
+            HttpContext?.Features.Get<IStatusCodeReExecuteFeature>();
+
+        if (statusCodeFeature is not null)
+        {
+            StatusCode = HttpContext?.Response.StatusCode;
+        }
+
+
+        var exceptionFeature =
+    HttpContext?.Features.Get<IExceptionHandlerPathFeature>();
+
+        if (exceptionFeature is not null)
+        {
+            StatusCode = 500;
+
+            Log.Error(
+      exceptionFeature.Error,
+    """
+    Unhandled exception.
+    ReferenceId: {ReferenceId}
+    User: {User}
+    Method: {Method}
+    Path: {Path}
+    IP: {IP}
+    """,
+      RequestId,
+      HttpContext?.User?.Identity?.Name ?? "Anonymous",
+      HttpContext?.Request?.Method,
+      HttpContext?.Request?.Path,
+      HttpContext?.Connection?.RemoteIpAddress?.ToString());
+
+            if (IsDevelopment)
+            {
+                ExceptionMessage =
+                    $"{exceptionFeature.Error.Message}{Environment.NewLine}{exceptionFeature.Error.StackTrace}";
+            }
+        }
+
+        // var exceptionFeature =
+        //     HttpContext?.Features.Get<IExceptionHandlerPathFeature>();
+
+        // if (exceptionFeature is not null)
+        // {
+        //     StatusCode = 500;
+
+        //     if (IsDevelopment)
+        //     {
+        //         ExceptionMessage =
+        //             $"{exceptionFeature.Error.Message}{Environment.NewLine}{exceptionFeature.Error.StackTrace}";
+        //     }
+        // }
+   
+    
+    
+    
+    
+    }
+}
